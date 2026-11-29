@@ -7,6 +7,10 @@ on:
     # а лишние запуски заканчиваются за секунды. Минуты не круглые: в :00 у GitHub самая нагрузка.
     - cron: '17,47 5-19 * * *'
   workflow_dispatch:
+  # Внешний «будильник» (например, cron-job.org) может запускать бота через API каждые 30 минут:
+  # расписание GitHub срабатывает лишь 2-3 раза в сутки. Для бота это обычный (не ручной) запуск.
+  repository_dispatch:
+    types: [tick]
 
 permissions:
   contents: write
@@ -17,6 +21,9 @@ concurrency:
 
 jobs:
   publish:
+    # Только с ветки main: запуск с другой ветки публикует пост, а запись в базе остаётся в той
+    # ветке, и main потом публикует то же самое второй раз (так 29.11 вышел дубль).
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

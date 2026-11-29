@@ -69,12 +69,10 @@ RSS = [
     ("https://www.sciencedaily.com/rss/top/health.xml", False, "health"),
     ("https://www.sciencedaily.com/rss/top/environment.xml", False, "environment"),
     ("https://www.nasa.gov/rss/dyn/breaking_news.rss", True, "space"),
-    # Две ленты ниже не проверены: их добавили взамен science.nasa.gov и esa.int, которые не
-    # загружались ни разу. Если и они мёртвые, месячный отчёт покажет это и их можно удалить.
+    # Ленты science.nasa.gov (битый XML) и esa.int (404) удалены: по логам Actions они не
+    # загружались ни разу. Ленты nasa.gov ниже работают (проверено по запуску 29.11).
     ("https://www.nasa.gov/feed/", True, "space"),
     ("https://www.nasa.gov/news-release/feed/", True, "space"),
-    ("https://science.nasa.gov/feed/", True, "space"),
-    ("https://www.esa.int/rssfeed/Our_Activities/Space_Science", True, "space"),
     ("https://www.eso.org/public/news/feed/", True, "space"),
     ("https://www.universetoday.com/feed", False, "space"),
     ("https://feeds.arstechnica.com/arstechnica/science", False, "science"),
@@ -805,9 +803,23 @@ def web_candidates(c, models, now, published_total):
     """Новости из поиска. Каждую ссылку открываем сами и пишем пост по реальному тексту страницы."""
     import trafilatura
     topic, tag = TOPICS[published_total % len(TOPICS)]
+    # Квота поиска Google на бесплатном ключе быстро кончается (HTTP 429): после отказа не
+    # дёргаем поиск 6 часов, иначе каждый запуск зря тратит около минуты.
+    row = c.execute("SELECT v FROM meta WHERE k='scout_off_until'").fetchone()
+    if row and now < datetime.datetime.fromisoformat(row[0]):
+        log.info("Поиск по интернету на паузе до %s UTC (лимит Gemini)", row[0][:16])
+        return []
     bump(c, "scout:" + now.astimezone(MSK).strftime("%Y-%m"))
     out = []
-    for it in scout(models, topic, now)[:8]:
+    try:
+        found = scout(models, topic, now)
+    except RuntimeError as ex:
+        if re.search(r"HTTP 429|quota", str(ex), re.I):
+            c.execute("INSERT OR REPLACE INTO meta VALUES ('scout_off_until', ?)",
+                      ((now + datetime.timedelta(hours=6)).isoformat(),))
+            c.commit()
+        raise
+    for it in found[:8]:
         url = str(it.get("url") or "").strip()
         if not safe_url(url):
             continue
