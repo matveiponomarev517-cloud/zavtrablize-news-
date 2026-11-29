@@ -69,6 +69,10 @@ RSS = [
     ("https://www.sciencedaily.com/rss/top/health.xml", False, "health"),
     ("https://www.sciencedaily.com/rss/top/environment.xml", False, "environment"),
     ("https://www.nasa.gov/rss/dyn/breaking_news.rss", True, "space"),
+    # Две ленты ниже не проверены: их добавили взамен science.nasa.gov и esa.int, которые не
+    # загружались ни разу. Если и они мёртвые, месячный отчёт покажет это и их можно удалить.
+    ("https://www.nasa.gov/feed/", True, "space"),
+    ("https://www.nasa.gov/news-release/feed/", True, "space"),
     ("https://science.nasa.gov/feed/", True, "space"),
     ("https://www.esa.int/rssfeed/Our_Activities/Space_Science", True, "space"),
     ("https://www.eso.org/public/news/feed/", True, "space"),
@@ -91,8 +95,14 @@ SCI_RE = re.compile(
     r"software|patent\w*|electr\w*|radio|antibiotic\w*|orbit\w*|apollo|voyager|hubble|cosmo\w*)\b",
     re.I,
 )
+# Заголовки, которые заведомо не новости (реклама, вебинары, «картинка дня»): отсекаем до Gemini,
+# чтобы не тратить на них запросы и попытки запуска.
+JUNK_RE = re.compile(
+    r"^apod\b|\b(webinar|white ?paper|sponsored|register now|personal brand|mentor-prot[eé]g[eé])\b",
+    re.I,
+)
 KIND_RULES = {
-    "news": "Формат «Новость»: суть события, почему это важно, что пока неизвестно. "
+    "news":"Формат «Новость»: суть события, почему это важно, что пока неизвестно. "
             "Пост 600-850 символов.",
     "explain": "Формат «Простыми словами»: объясни суть так, чтобы понял школьник; допустима одна "
                "аналогия, если она не искажает факты. Пост 600-850 символов.",
@@ -666,7 +676,7 @@ def collect(c, now):
         for e in entries:
             url = (e.get("link") or "").strip()
             title = " ".join((e.get("title") or "").split())
-            if not url or not title:
+            if not url or not title or JUNK_RE.search(title):
                 continue
             uid = digest(url)
             if uid in found:
@@ -825,7 +835,7 @@ def web_candidates(c, models, now, published_total):
                 pass
         title = " ".join((getattr(meta, "title", None) or it.get("title") or "").split())[:200]
         uid = digest(final)
-        if not title or seen(c, uid, title):
+        if not title or JUNK_RE.search(title) or seen(c, uid, title):
             continue
         out.append((age, uid, final, title, clean(it.get("summary")), False, tag, text[:6000], True))
     log.info("Поиск (%s): найдено и проверено %d", topic, len(out))
@@ -1093,6 +1103,11 @@ def main():
                     body = text
                 else:   # не из чего или нельзя писать статью — делаем обычную новость
                     kind = "news"
+
+            if not body and len(summary) < 600:
+                # В RSS часто только пара строк: по ним Gemini отвечает «мало данных». Берём текст
+                # страницы (только для тех, кого реально пробуем; при неудаче остаётся описание).
+                body = fetch_body(url)
 
             res = generate(models, kind, title, url, summary, body, recent, extra)
             clear_overload(c)   # Gemini ответил — перегрузка прошла
